@@ -72,11 +72,11 @@ class Platform_Base extends Service_Base {
 		// get the crypt object.
 		$crypt_obj = Crypt::get_instance();
 
-		// create the callback.
+		// create the callback (older versions of the crypt object do not support contexts).
 		if ( 'save' === $type ) {
-			$callback = method_exists( $crypt_obj, 'get_save_callback' ) ? $crypt_obj->get_save_callback( $context ) : array( $this, 'encrypt_value' );
+			$callback = is_object( $crypt_obj ) && method_exists( $crypt_obj, 'get_save_callback' ) ? $crypt_obj->get_save_callback( $context ) : array( $this, 'encrypt_value' );
 		} else {
-			$callback = method_exists( $crypt_obj, 'get_read_callback' ) ? $crypt_obj->get_read_callback( $context ) : array( $this, 'decrypt_value' );
+			$callback = is_object( $crypt_obj ) && method_exists( $crypt_obj, 'get_read_callback' ) ? $crypt_obj->get_read_callback( $context ) : array( $this, 'decrypt_value' );
 		}
 
 		// remember and return it.

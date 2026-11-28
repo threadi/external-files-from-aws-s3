@@ -605,8 +605,8 @@ class Export_Base extends \ExternalFilesInMediaLibrary\ExternalFiles\Export_Base
 		 */
 		$options = apply_filters( 'efmlawss3_upload_options', array(), $attachment_id, $key, $s3_obj );
 
-		// use only an array.
-		if ( ! is_array( $options ) ) {
+		// use only an array (the hook could return anything).
+		if ( ! is_array( $options ) ) { // @phpstan-ignore function.alreadyNarrowedType
 			$options = array();
 		}
 
