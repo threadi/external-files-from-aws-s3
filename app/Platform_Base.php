@@ -94,6 +94,18 @@ class Platform_Base extends Service_Base {
 	protected bool $log_public_check_failures = false;
 
 	/**
+	 * Whether failed requests should be logged with all details via the middleware of the S3 client.
+	 *
+	 * Disabled during signed requests, which are only tried before the request without signature: their errors are
+	 * logged by the caller with the state "info", as the file is loaded without signature then.
+	 *
+	 * @since 2.1.0 Available since 2.1.0.
+	 *
+	 * @var bool
+	 */
+	protected bool $log_failed_requests = true;
+
+	/**
 	 * The class name of the protocol class.
 	 *
 	 * @var string
@@ -1120,8 +1132,8 @@ class Platform_Base extends Service_Base {
 		return function ( CommandInterface $command, ?RequestInterface $request = null ) use ( $handler ): PromiseInterface {
 			return $handler( $command, $request )->otherwise(
 				function ( $reason ) use ( $command ) {
-					// log the error, except a not existing file during a check for its existence.
-					if ( $reason instanceof AwsException && ! ( 'HeadObject' === $command->getName() && 404 === $reason->getStatusCode() ) ) {
+					// log the error, except a not existing file during a check for its existence, if logging is enabled.
+					if ( $this->log_failed_requests && $reason instanceof AwsException && ! ( 'HeadObject' === $command->getName() && 404 === $reason->getStatusCode() ) ) {
 						$this->log_aws_exception( $reason, $command->getName(), $this->get_directory() );
 					}
 
@@ -1141,6 +1153,19 @@ class Platform_Base extends Service_Base {
 	 */
 	public function set_public_check_logging( bool $enabled ): void {
 		$this->log_public_check_failures = $enabled;
+	}
+
+	/**
+	 * Enable or disable the detailed log for failed requests via the middleware of the S3 client.
+	 *
+	 * @since 2.1.0 Available since 2.1.0.
+	 *
+	 * @param bool $enabled True to enable it.
+	 *
+	 * @return void
+	 */
+	public function set_failed_request_logging( bool $enabled ): void {
+		$this->log_failed_requests = $enabled;
 	}
 
 	/**
@@ -1325,10 +1350,11 @@ class Platform_Base extends Service_Base {
 	 * @param AwsException $e         The exception.
 	 * @param string       $operation The name of the operation (e.g. "PutObject").
 	 * @param string       $url       The URL the entry is assigned to (optional).
+	 * @param string       $state     The state of the log entry (optional, since 2.1.0).
 	 *
 	 * @return void
 	 */
-	public function log_aws_exception( AwsException $e, string $operation, string $url = '' ): void {
+	public function log_aws_exception( AwsException $e, string $operation, string $url = '', string $state = 'error' ): void {
 		// collect the details of the error.
 		$details = array(
 			__( 'HTTP status', 'external-files-from-aws-s3' )         => (string) $e->getStatusCode(),
@@ -1361,7 +1387,7 @@ class Platform_Base extends Service_Base {
 		}
 
 		// add the log entry.
-		Log::get_instance()->create( $message, $url, 'error' );
+		Log::get_instance()->create( $message, $url, $state );
 	}
 
 	/**

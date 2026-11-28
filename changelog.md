@@ -7,6 +7,8 @@
 - Added the directories of files relative to their external source, for the folder structure in folder plugins of External Files in Media Library 6.1.0
 - Added support for the option to synchronize subdirectories of External Files in Media Library 6.1.0: folders keep their subfolders by default, without subfolders only the files directly in the folder are synchronized
 - Added the logos of the services to the media dialog of External Files in Media Library 6.1.0, with a square icon of Cloudflare R2
+- Added signed requests (AWS Signature Version 4) for all files: files, which are not saved privately, are also loaded via the S3 API (e.g. for the proxy, the image sizes and the synchronization), with fallback to the request without signature, if the signed request fails
+- Added hook "efmlawss3_sign_requests" to disable the signed requests
 
 ### Changed
 

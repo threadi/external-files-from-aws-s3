@@ -38,6 +38,14 @@ Erstelle einen eigenen IAM-Benutzer für deine Website und füge ihm diese Richt
 
 Wenn du nur Dateien importierst, reichen `s3:ListBucket`, `s3:GetObject` und `s3:GetObjectAcl`.
 
+## Signierte Requests
+
+Seit Version 2.1.0 lädt das Plugin Dateien aus dem Bucket mit signierten Requests (AWS Signature Version 4) über `s3:GetObject`, auch Dateien, die nicht privat gespeichert sind, z. B. für den Proxy, für Bildgrößen und für die Synchronisierung. Schlägt ein signierter Request fehl (z. B. weil die Berechtigung fehlt), wird die Datei wie bisher über ihre URL ohne Signatur geladen und signierte Requests für diese Verbindung werden für 15 Minuten pausiert. Das Protokoll zeigt das als Info, nicht als Fehler.
+
+Nur die Prüfung, ob eine Datei öffentlich ist, wird absichtlich ohne Signatur gesendet: Sie muss den Zugriff von Besuchern testen.
+
+Entwickler können die signierten Requests mit dem Hook `efmlawss3_sign_requests` abschalten, z. B. `add_filter( 'efmlawss3_sign_requests', '__return_false' );`.
+
 ## Fehlende Berechtigungen
 
 Nennt der Speicher in seiner Fehlermeldung eine fehlende Berechtigung (wie AWS), zeigen Verbindungstest und Protokoll sie an, z. B. „Dem Zugriffsschlüssel fehlt die Berechtigung s3:PutObject“. Ergänze sie in den Berechtigungen des Zugriffsschlüssels.

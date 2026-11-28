@@ -21,12 +21,20 @@ use ExternalFilesInMediaLibrary\ExternalFiles\Protocols\Http;
 use ExternalFilesInMediaLibrary\Plugin\Helper;
 use ExternalFilesInMediaLibrary\Plugin\Log;
 use ExternalFilesInMediaLibrary\Plugin\Settings;
+use Throwable;
 use WP_Filesystem_Base;
 
 /**
  * Object to handle different protocols.
  */
 class Protocol_Base extends \ExternalFilesInMediaLibrary\ExternalFiles\Protocol_Base {
+	/**
+	 * Duration in seconds, for which signed requests of a connection are paused after an error.
+	 *
+	 * @since 2.1.0 Available since 2.1.0.
+	 */
+	private const SIGNING_PAUSE = 900;
+
 	/**
 	 * The internal protocol name.
 	 *
@@ -77,6 +85,13 @@ class Protocol_Base extends \ExternalFilesInMediaLibrary\ExternalFiles\Protocol_
 	 * @return array<string,mixed>
 	 */
 	public function get_url_info( string $url ): array {
+		// get the infos via a signed request, if possible.
+		$result = $this->get_signed_url_info( $url );
+		if ( is_array( $result ) ) {
+			return $result;
+		}
+
+		// otherwise get them via HTTP without signature (like before 2.1.0).
 		// get the HTTP protocol handler.
 		$http_protocol_handler = new Http( $url );
 		$http_protocol_handler->set_fields( $this->get_fields() );
@@ -109,6 +124,13 @@ class Protocol_Base extends \ExternalFilesInMediaLibrary\ExternalFiles\Protocol_
 			return $this->get_private_temp_file( $url, $external_file_obj );
 		}
 
+		// load the file via a signed request, if possible.
+		$tmp_file = $this->get_signed_temp_file( $url, $external_file_obj );
+		if ( is_string( $tmp_file ) ) {
+			return $tmp_file;
+		}
+
+		// otherwise load it via HTTP without signature (like before 2.1.0).
 		// get the HTTP protocol handler.
 		$http_protocol_handler = new Http( $url );
 		$http_protocol_handler->set_fields( $this->get_fields() );
@@ -173,6 +195,336 @@ class Protocol_Base extends \ExternalFilesInMediaLibrary\ExternalFiles\Protocol_
 
 		// return the path to the tmp file.
 		return $tmp_file;
+	}
+
+	/**
+	 * Return whether files of this protocol should be loaded via signed requests (AWS Signature Version 4).
+	 *
+	 * @since 2.1.0 Available since 2.1.0.
+	 *
+	 * @param string $url The URL of the file.
+	 *
+	 * @return bool
+	 */
+	protected function is_signing_enabled( string $url ): bool {
+		$instance = $this;
+		/**
+		 * Filter whether files in the bucket are loaded via signed requests (AWS Signature Version 4).
+		 *
+		 * Signed requests are used for files, which are not saved privately, e.g. for the proxy, for the image sizes
+		 * and for the synchronization. If this is disabled or if a signed request fails, the file is loaded via its
+		 * URL without signature, like before 2.1.0.
+		 *
+		 * @since 2.1.0 Available since 2.1.0.
+		 * @param bool          $enabled  True to use signed requests.
+		 * @param string        $url      The URL of the file.
+		 * @param Protocol_Base $instance The protocol object.
+		 */
+		return (bool) apply_filters( 'efmlawss3_sign_requests', true, $url, $instance );
+	}
+
+	/**
+	 * Return the platform object and the key of the object for a signed request on the given URL.
+	 *
+	 * Returns an empty array, if no signed request is possible: then the file is loaded via HTTP without signature.
+	 *
+	 * @since 2.1.0 Available since 2.1.0.
+	 *
+	 * @param string     $url               The URL of the file.
+	 * @param File|false $external_file_obj The external file object, if known.
+	 *
+	 * @return array{platform?: Platform_Base, key?: string}
+	 */
+	private function get_signed_request_target( string $url, File|false $external_file_obj ): array {
+		// bail if URL is empty or if signed requests are disabled.
+		if ( '' === $url || ! $this->is_signing_enabled( $url ) ) {
+			return array();
+		}
+
+		// bail if this protocol has no connection details (e.g. as it is used without an external source).
+		if ( empty( $this->get_fields() ) ) {
+			return array();
+		}
+
+		// get our own service object.
+		$s3 = $this->get_directory_listing_object();
+
+		// bail if no "Platform_Base" object could be loaded.
+		if ( ! $s3 instanceof Platform_Base ) {
+			return array();
+		}
+
+		// set the fields.
+		$s3->set_fields( $this->get_fields() );
+
+		// bail if no bucket is set.
+		if ( '' === $s3->get_bucket_name() ) {
+			return array();
+		}
+
+		// bail if signed requests are paused for this connection after an error.
+		if ( false !== get_transient( $this->get_signing_pause_name( $s3 ) ) ) {
+			return array();
+		}
+
+		// get the key of the file.
+		try {
+			$key = $this->get_object_key( $url, $external_file_obj );
+		} catch ( Throwable $e ) {
+			$key = '';
+		}
+
+		// bail if no key could be found (e.g. as the URL is not in the bucket of this connection).
+		if ( '' === $key || str_contains( $key, '://' ) ) {
+			return array();
+		}
+
+		// return the platform and the key.
+		return array(
+			'platform' => $s3,
+			'key'      => $key,
+		);
+	}
+
+	/**
+	 * Return a temporary file for the given URL, which is loaded via a signed request of the S3 client.
+	 *
+	 * Returns false, if this is not possible: then the file is loaded via HTTP without signature.
+	 *
+	 * @since 2.1.0 Available since 2.1.0.
+	 *
+	 * @param string     $url               The URL of the file.
+	 * @param File|false $external_file_obj The external file object, if known.
+	 *
+	 * @return string|false
+	 */
+	private function get_signed_temp_file( string $url, File|false $external_file_obj ): string|false {
+		// bail if temporary files are prevented by a setting (the HTTP handler logs this then).
+		/** This filter is documented in "External Files in Media Library" (Http::get_temp_file()). */
+		if ( ! apply_filters( 'efml_save_temp_file', true, $url ) ) {
+			return false;
+		}
+
+		// get the platform and the key for the signed request.
+		$target = $this->get_signed_request_target( $url, $external_file_obj );
+
+		// bail if no signed request is possible.
+		if ( ! isset( $target['platform'], $target['key'] ) ) {
+			return false;
+		}
+
+		// get the platform.
+		$s3 = $target['platform'];
+
+		// load the file functions of WordPress, if they are not loaded yet (e.g. in the frontend for the proxy).
+		if ( ! function_exists( 'wp_tempnam' ) ) {
+			require_once ABSPATH . 'wp-admin/includes/file.php'; // @phpstan-ignore requireOnce.fileNotFound
+		}
+
+		// get the tmp file name.
+		$tmp_file = wp_tempnam();
+
+		// load the file via the S3 client (errors are logged below, as the file is loaded without signature then).
+		$s3->set_failed_request_logging( false );
+		try {
+			$s3->get_s3_client()->getObject(
+				array(
+					'Bucket' => $s3->get_bucket_name(),
+					'Key'    => $target['key'],
+					'SaveAs' => $tmp_file,
+				)
+			);
+		} catch ( Throwable $e ) {
+			// delete the tmp file.
+			wp_delete_file( $tmp_file );
+
+			// log and handle the error.
+			$this->handle_signed_request_failure( $e, $s3, 'GetObject', $url );
+
+			// return false to load the file without signature.
+			return false;
+		} finally {
+			$s3->set_failed_request_logging( true );
+		}
+
+		// log this event.
+		Log::get_instance()->create( __( 'The file has been loaded via a signed request.', 'external-files-from-aws-s3' ), $url, 'info', 2 );
+
+		// return the path to the tmp file.
+		return $tmp_file;
+	}
+
+	/**
+	 * Return the infos about the given URL, which are loaded via a signed request of the S3 client.
+	 *
+	 * The infos are the same as from the HTTP protocol of "External Files in Media Library". Returns null, if no
+	 * signed request is possible: then the infos are loaded via HTTP without signature.
+	 *
+	 * @since 2.1.0 Available since 2.1.0.
+	 *
+	 * @param string $url The URL of the file.
+	 *
+	 * @return array<string,mixed>|null
+	 */
+	private function get_signed_url_info( string $url ): ?array {
+		// get the platform and the key for the signed request.
+		$target = $this->get_signed_request_target( $url, Files::get_instance()->get_file_by_url( $url ) );
+
+		// bail if no signed request is possible.
+		if ( ! isset( $target['platform'], $target['key'] ) ) {
+			return null;
+		}
+
+		// get the platform and the key.
+		$s3  = $target['platform'];
+		$key = $target['key'];
+
+		// request the headers of the file via the S3 client (errors are logged below, as HTTP is used then).
+		$s3->set_failed_request_logging( false );
+		try {
+			$s3_client = $s3->get_s3_client();
+			$result    = $s3_client->headObject(
+				array(
+					'Bucket' => $s3->get_bucket_name(),
+					'Key'    => $key,
+				)
+			);
+		} catch ( Throwable $e ) {
+			// log and handle the error.
+			$this->handle_signed_request_failure( $e, $s3, 'HeadObject', $url );
+
+			// return null to load the infos without signature.
+			return null;
+		} finally {
+			$s3->set_failed_request_logging( true );
+		}
+
+		// get the mime type from the response.
+		$mime_type = (string) $result->get( 'ContentType' );
+		$mime_type = method_exists( Helper::class, 'get_content_type_from_string' ) ? Helper::get_content_type_from_string( $mime_type ) : trim( explode( ';', $mime_type )[0] ); // @phpstan-ignore function.alreadyNarrowedType
+
+		// fall back to the file extension if the storage returns a generic type (like during the import).
+		if ( in_array( $mime_type, array( '', 'application/octet-stream', 'application/binary', 'binary/octet-stream' ), true ) ) {
+			$mime_type_by_name = wp_check_filetype( basename( $key ) );
+			if ( ! empty( $mime_type_by_name['type'] ) ) {
+				$mime_type = $mime_type_by_name['type'];
+			}
+		}
+
+		// create the array for the file data, like the HTTP protocol does it.
+		$results = array(
+			'title'         => basename( $url ),
+			'filesize'      => absint( $result->get( 'ContentLength' ) ),
+			'mime-type'     => $mime_type,
+			'local'         => false,
+			'url'           => $url,
+			'last-modified' => '',
+		);
+
+		// set the last modified date, if given.
+		$last_modified = $result->get( 'LastModified' );
+		if ( $last_modified instanceof \DateTimeInterface ) {
+			$results['last-modified'] = $last_modified->getTimestamp();
+		}
+
+		// set local to true, if the settings of the HTTP protocol require it.
+		$http_protocol_handler = new Http( $url );
+		$http_protocol_handler->set_fields( $this->get_fields() );
+		if ( '' !== $mime_type && method_exists( $http_protocol_handler, 'url_should_be_saved_local' ) ) { // @phpstan-ignore function.alreadyNarrowedType
+			$results['local'] = $http_protocol_handler->url_should_be_saved_local( $url, $mime_type );
+		}
+
+		// files, which are not public available, must be saved locally (like during the import).
+		if ( ! $results['local'] ) {
+			try {
+				$results['local'] = ! $s3->is_file_public_available( $key, $s3_client );
+			} catch ( Throwable $e ) {
+				$results['local'] = true;
+			}
+		}
+
+		// bail if this file must not be loaded during an import (e.g. as it is too large).
+		if ( method_exists( Import::get_instance(), 'is_file_loading_prevented' ) && Import::get_instance()->is_file_loading_prevented( $results ) ) { // @phpstan-ignore function.alreadyNarrowedType
+			return array();
+		}
+
+		// load the temp file, if the file should be saved locally.
+		if ( $results['local'] ) {
+			$results['tmp-file'] = $this->get_temp_file( $url, Helper::get_wp_filesystem() );
+		}
+
+		// log this event.
+		Log::get_instance()->create( __( 'The infos about the file have been loaded via a signed request.', 'external-files-from-aws-s3' ), $url, 'info', 2 );
+
+		/** This filter is documented in "External Files in Media Library" (Http::get_url_info()). */
+		return (array) apply_filters( 'efml_external_file_infos', $results, $url, (array) ( $result->get( '@metadata' )['headers'] ?? array() ) );
+	}
+
+	/**
+	 * Return the name of the transient, which pauses signed requests for the connection of the given platform.
+	 *
+	 * The name depends on all connection details, so changed credentials enable the signed requests again.
+	 *
+	 * @since 2.1.0 Available since 2.1.0.
+	 *
+	 * @param Platform_Base $s3 The platform object with its fields.
+	 *
+	 * @return string
+	 */
+	private function get_signing_pause_name( Platform_Base $s3 ): string {
+		// get the values of the fields.
+		$values = array();
+		foreach ( $s3->get_fields() as $name => $field ) {
+			$values[ $name ] = is_array( $field ) && isset( $field['value'] ) ? $field['value'] : '';
+		}
+
+		// return the name with a hash of the connection (without plain credentials).
+		return 'efmlawss3_sign_pause_' . wp_hash( get_class( $s3 ) . '|' . $this->get_name() . '|' . wp_json_encode( $values ) );
+	}
+
+	/**
+	 * Log and handle an error during a signed request.
+	 *
+	 * The file is loaded without signature afterward, so this is no error for the user. Signed requests for the
+	 * connection are paused for some minutes, except if only the requested file does not exist, to prevent a failing
+	 * request before each request without signature.
+	 *
+	 * @since 2.1.0 Available since 2.1.0.
+	 *
+	 * @param Throwable     $e         The error.
+	 * @param Platform_Base $s3        The platform object.
+	 * @param string        $operation The name of the operation (e.g. "GetObject").
+	 * @param string        $url       The URL of the file.
+	 *
+	 * @return void
+	 */
+	private function handle_signed_request_failure( Throwable $e, Platform_Base $s3, string $operation, string $url ): void {
+		// get the HTTP status, if it is an error of the S3 API.
+		$status = $e instanceof AwsException ? absint( $e->getStatusCode() ) : 0;
+
+		// pause the signed requests for this connection, except if just the file does not exist.
+		$paused = 404 !== $status;
+		if ( $paused ) {
+			set_transient( $this->get_signing_pause_name( $s3 ), time(), self::SIGNING_PAUSE );
+		}
+
+		// log the details of the error of the S3 API.
+		if ( $e instanceof AwsException ) {
+			$s3->log_aws_exception( $e, $operation, $url, 'info' );
+		}
+
+		// create the message.
+		$message = __( 'The file could not be loaded via a signed request (AWS Signature Version 4). It is loaded via its URL without signature instead.', 'external-files-from-aws-s3' );
+		if ( $paused ) {
+			/* translators: %1$d will be replaced by a number of minutes. */
+			$message .= ' ' . sprintf( __( 'Signed requests for this connection are paused for %1$d minutes.', 'external-files-from-aws-s3' ), absint( self::SIGNING_PAUSE / MINUTE_IN_SECONDS ) );
+		}
+		if ( ! $e instanceof AwsException ) {
+			$message .= ' ' . __( 'Error:', 'external-files-from-aws-s3' ) . ' <code>' . esc_html( $e->getMessage() ) . '</code>';
+		}
+
+		// log this event.
+		Log::get_instance()->create( $message, $url, 'info' );
 	}
 
 	/**
