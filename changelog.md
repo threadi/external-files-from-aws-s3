@@ -13,6 +13,7 @@
 ### Changed
 
 - Renamed the option "Save files privately" to "Prevent direct access at the source" in the texts, like in External Files in Media Library 6.1.0
+- Compatible with PHP 8.6
 
 ## [2.0.0] - 22.11.2026
 
