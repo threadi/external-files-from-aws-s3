@@ -38,6 +38,14 @@ Create an own IAM user for your website and add this policy as inline policy. Re
 
 If you only import files, `s3:ListBucket`, `s3:GetObject` and `s3:GetObjectAcl` are sufficient.
 
+## Signed requests
+
+Since version 2.1.0 the plugin loads files from the bucket with signed requests (AWS Signature Version 4) via `s3:GetObject`, also files which are not saved privately, e.g. for the proxy, for image sizes and for the synchronization. If a signed request fails (e.g. because the permission is missing), the file is loaded via its URL without signature as before, and signed requests for this connection are paused for 15 minutes. The log shows this as info, not as error.
+
+Only the check whether a file is public is sent without signature on purpose: it must test the access of visitors.
+
+Developers could disable the signed requests via the hook `efmlawss3_sign_requests`, e.g. `add_filter( 'efmlawss3_sign_requests', '__return_false' );`.
+
 ## Missing permissions
 
 If the storage names a missing permission in its error message (like AWS does), the connection test and the log name it, e.g. "The access key is missing the permission s3:PutObject". Add it to the permissions of the access key.
