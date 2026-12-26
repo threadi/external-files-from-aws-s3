@@ -45,10 +45,11 @@ Example of a bucket policy for public read access:
 
 In the directory listing of the storage you will find the action "Run connection test". It runs these steps with the actual settings:
 
-1. connect and list the bucket,
+1. reach the storage, log in and list the bucket,
 2. upload a small test file `efml-connection-test-….txt` the same way the export does it,
-3. check whether the test file is public available,
-4. delete the test file.
+3. download the test file and compare its content (if the upload is not possible, a small existing file is downloaded instead),
+4. check whether the test file is public available,
+5. delete the test file.
 
 Each step is shown with its result and written to the log. The test writes into your bucket, so it only runs if you start it.
 

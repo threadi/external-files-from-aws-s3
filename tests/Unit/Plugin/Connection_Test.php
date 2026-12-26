@@ -117,6 +117,7 @@ class Connection_Test extends externalFilesFromAwsS3Tests {
 			array(
 				'ListObjectsV2' => array( 'Contents' => array() ),
 				'PutObject'     => array( 'ObjectURL' => 'https://s3.example.com/my-bucket/test.txt' ),
+				'GetObject'     => array( 'Body' => 'This is a test file of the plugin "External files from AWS S3". It could be deleted.' ),
 				'DeleteObject'  => array(),
 			)
 		);
@@ -134,7 +135,7 @@ class Connection_Test extends externalFilesFromAwsS3Tests {
 		$this->assertEquals( 'Connection test successful', $dialog['detail']['title'] );
 		$this->assertStringContainsString( 'Upload a test file', $dialog['detail']['texts'][0] );
 		$this->assertStringNotContainsString( 'Failed', $dialog['detail']['texts'][0] );
-		$this->assertEquals( array( 'ListObjectsV2', 'PutObject', 'DeleteObject' ), $this->get_s3_command_names() );
+		$this->assertEquals( array( 'ListObjectsV2', 'PutObject', 'GetObject', 'DeleteObject' ), $this->get_s3_command_names() );
 	}
 
 	/**

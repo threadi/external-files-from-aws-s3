@@ -45,10 +45,11 @@ Beispiel einer Bucket-Richtlinie für öffentlichen Lesezugriff:
 
 In der Verzeichnisansicht des Speichers gibt es die Aktion „Verbindungstest ausführen“. Er durchläuft mit den aktuellen Einstellungen diese Schritte:
 
-1. verbinden und den Bucket auflisten,
+1. den Speicher erreichen, anmelden und den Bucket auflisten,
 2. eine kleine Testdatei `efml-connection-test-….txt` so hochladen, wie es der Export tut,
-3. prüfen, ob die Testdatei öffentlich erreichbar ist,
-4. die Testdatei löschen.
+3. die Testdatei herunterladen und ihren Inhalt vergleichen (ist das Hochladen nicht möglich, wird stattdessen eine kleine vorhandene Datei heruntergeladen),
+4. prüfen, ob die Testdatei öffentlich erreichbar ist,
+5. die Testdatei löschen.
 
 Jeder Schritt wird mit seinem Ergebnis angezeigt und ins Log geschrieben. Der Test schreibt in den Bucket und läuft deshalb nur, wenn man ihn startet.
 

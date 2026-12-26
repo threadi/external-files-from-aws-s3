@@ -1068,6 +1068,7 @@ class AwsS3 extends externalFilesFromAwsS3Tests {
 			array(
 				'ListObjectsV2' => array( 'Contents' => array() ),
 				'PutObject'     => array( 'ObjectURL' => 'https://my-bucket.s3.eu-central-1.amazonaws.com/test.txt' ),
+				'GetObject'     => array( 'Body' => 'This is a test file of the plugin "External files from AWS S3". It could be deleted.' ),
 				'GetObjectAcl'  => array(
 					'Grants' => array(
 						array(
@@ -1081,13 +1082,13 @@ class AwsS3 extends externalFilesFromAwsS3Tests {
 		);
 		$this->set_platform_fields( $s3, $this->field_values );
 
-		$steps = $s3->run_connection_test();
+		$steps = array_column( $s3->run_connection_test(), null, 'name' );
 
-		$this->assertCount( 4, $steps );
+		$this->assertSame( array( 'connect', 'login', 'list', 'upload', 'download', 'public', 'delete' ), array_keys( $steps ) );
 		foreach ( $steps as $step ) {
 			$this->assertTrue( $step['success'], $step['title'] . ': ' . $step['message'] );
 		}
-		$this->assertEquals( array( 'ListObjectsV2', 'PutObject', 'GetObjectAcl', 'DeleteObject' ), $this->get_s3_command_names() );
+		$this->assertEquals( array( 'ListObjectsV2', 'PutObject', 'GetObject', 'GetObjectAcl', 'DeleteObject' ), $this->get_s3_command_names() );
 
 		// the directory listing offers the connection test.
 		$labels = array_column( $this->call_method( $s3, 'get_global_actions' ), 'label' );
@@ -1103,11 +1104,12 @@ class AwsS3 extends externalFilesFromAwsS3Tests {
 		$s3 = $this->use_s3_mock( \ExternalFilesFromAwsS3\Platforms\AwsS3::class, array( 'ListObjectsV2' => $this->get_s3_exception( 'ListObjectsV2', 403, 'InvalidAccessKeyId' ) ) );
 		$this->set_platform_fields( $s3, $this->field_values );
 
-		$steps = $s3->run_connection_test();
+		$steps = array_column( $s3->run_connection_test(), null, 'name' );
 
-		$this->assertFalse( $steps[0]['success'] );
-		$this->assertStringContainsString( 'Check the access key.', $steps[0]['message'] );
-		$this->assertTrue( $steps[1]['skipped'] );
+		$this->assertTrue( $steps['connect']['success'] );
+		$this->assertFalse( $steps['login']['success'] );
+		$this->assertStringContainsString( 'Check the access key.', $steps['login']['hint'] );
+		$this->assertTrue( $steps['upload']['skipped'] );
 
 		// the failed request is logged with its details, but without the credentials.
 		$logs = (string) wp_json_encode( $this->get_log_entries( $s3->get_directory() ) );
@@ -1125,9 +1127,9 @@ class AwsS3 extends externalFilesFromAwsS3Tests {
 		$s3 = $this->use_s3_mock( \ExternalFilesFromAwsS3\Platforms\AwsS3::class, array() );
 		$this->set_platform_fields( $s3, array_merge( $this->field_values, array( 'bucket' => '' ) ) );
 
-		$steps = $s3->run_connection_test();
+		$steps = array_column( $s3->run_connection_test(), null, 'name' );
 
-		$this->assertFalse( $steps[0]['success'] );
+		$this->assertFalse( $steps['list']['success'] );
 		$this->assertEmpty( $this->get_s3_commands() );
 	}
 

@@ -613,33 +613,34 @@ class S3Compatible extends externalFilesFromAwsS3Tests {
 			array(
 				'ListObjectsV2' => array( 'Contents' => array() ),
 				'PutObject'     => array( 'ObjectURL' => 'https://s3.example.com/my-bucket/test.txt' ),
+				'GetObject'     => array( 'Body' => 'This is a test file of the plugin "External files from AWS S3". It could be deleted.' ),
 				'DeleteObject'  => array(),
 			)
 		);
 		$this->set_platform_fields( $s3, $this->field_values );
 		$callback = $this->add_http_response_for_prefix( 'https://s3.example.com/my-bucket/efml-connection-test-', 200 );
 
-		$steps = $s3->run_connection_test();
+		$steps = array_column( $s3->run_connection_test(), null, 'name' );
 		remove_filter( 'pre_http_request', $callback, 5 );
 
 		// check the steps.
-		$this->assertCount( 4, $steps );
+		$this->assertSame( array( 'connect', 'login', 'list', 'upload', 'download', 'public', 'delete' ), array_keys( $steps ) );
 		foreach ( $steps as $step ) {
 			$this->assertTrue( $step['success'], $step['title'] . ': ' . $step['message'] );
 			$this->assertFalse( $step['skipped'] );
 		}
 
 		// check the commands: the test file is uploaded and deleted again.
-		$this->assertEquals( array( 'ListObjectsV2', 'PutObject', 'DeleteObject' ), $this->get_s3_command_names() );
+		$this->assertEquals( array( 'ListObjectsV2', 'PutObject', 'GetObject', 'DeleteObject' ), $this->get_s3_command_names() );
 		$commands = $this->get_s3_commands();
 		$this->assertStringStartsWith( 'efml-connection-test-', $commands[1]['Key'] );
 		$this->assertEquals( 'text/plain', $commands[1]['ContentType'] );
-		$this->assertEquals( $commands[1]['Key'], $commands[2]['Key'] );
+		$this->assertEquals( $commands[1]['Key'], $commands[3]['Key'] );
 		$this->assertEquals( 'HEAD', $this->get_http_requests()[0]['method'] );
 
 		// each step is logged.
 		$entries = $this->get_log_entries( 'https://s3.example.com/my-bucket/' );
-		$this->assertCount( 5, $entries );
+		$this->assertCount( 8, $entries );
 		$this->assertEquals( 'success', $entries[0]['state'] );
 	}
 
@@ -652,12 +653,12 @@ class S3Compatible extends externalFilesFromAwsS3Tests {
 		$s3 = $this->use_s3_mock( \ExternalFilesFromAwsS3\Platforms\S3Compatible::class, array( 'ListObjectsV2' => $this->get_detailed_exception( 'ListObjectsV2', 404, 'NoSuchBucket' ) ) );
 		$this->set_platform_fields( $s3, $this->field_values );
 
-		$steps = $s3->run_connection_test();
-		$this->assertFalse( $steps[0]['success'] );
-		$this->assertStringContainsString( 'NoSuchBucket', $steps[0]['message'] );
-		$this->assertTrue( $steps[1]['skipped'] );
-		$this->assertTrue( $steps[2]['skipped'] );
-		$this->assertTrue( $steps[3]['skipped'] );
+		$steps = array_column( $s3->run_connection_test(), null, 'name' );
+		$this->assertFalse( $steps['list']['success'] );
+		$this->assertStringContainsString( 'NoSuchBucket', $steps['list']['message'] );
+		$this->assertTrue( $steps['upload']['skipped'] );
+		$this->assertTrue( $steps['public']['skipped'] );
+		$this->assertTrue( $steps['delete']['skipped'] );
 		$this->assertEquals( array( 'ListObjectsV2' ), $this->get_s3_command_names() );
 	}
 
@@ -672,20 +673,21 @@ class S3Compatible extends externalFilesFromAwsS3Tests {
 			array(
 				'ListObjectsV2' => array( 'Contents' => array() ),
 				'PutObject'     => array( 'ObjectURL' => 'https://s3.example.com/my-bucket/test.txt' ),
+				'GetObject'     => array( 'Body' => 'This is a test file of the plugin "External files from AWS S3". It could be deleted.' ),
 				'DeleteObject'  => array(),
 			)
 		);
 		$this->set_platform_fields( $s3, $this->field_values );
 		$callback = $this->add_http_response_for_prefix( 'https://s3.example.com/my-bucket/efml-connection-test-', 403 );
 
-		$steps = $s3->run_connection_test();
+		$steps = array_column( $s3->run_connection_test(), null, 'name' );
 		remove_filter( 'pre_http_request', $callback, 5 );
 
-		$this->assertTrue( $steps[1]['success'] );
-		$this->assertFalse( $steps[2]['success'] );
-		$this->assertStringContainsString( 'not public available', $steps[2]['message'] );
-		$this->assertTrue( $steps[3]['success'] );
-		$this->assertEquals( array( 'ListObjectsV2', 'PutObject', 'DeleteObject' ), $this->get_s3_command_names() );
+		$this->assertTrue( $steps['upload']['success'] );
+		$this->assertFalse( $steps['public']['success'] );
+		$this->assertStringContainsString( 'not public available', $steps['public']['message'] );
+		$this->assertTrue( $steps['delete']['success'] );
+		$this->assertEquals( array( 'ListObjectsV2', 'PutObject', 'GetObject', 'DeleteObject' ), $this->get_s3_command_names() );
 	}
 
 	/**
@@ -703,12 +705,58 @@ class S3Compatible extends externalFilesFromAwsS3Tests {
 		);
 		$this->set_platform_fields( $s3, $this->field_values );
 
-		$steps = $s3->run_connection_test();
-		$this->assertTrue( $steps[0]['success'] );
-		$this->assertFalse( $steps[1]['success'] );
-		$this->assertStringContainsString( 'checksums', $steps[1]['message'] );
-		$this->assertTrue( $steps[2]['skipped'] );
-		$this->assertTrue( $steps[3]['skipped'] );
+		$steps = array_column( $s3->run_connection_test(), null, 'name' );
+		$this->assertTrue( $steps['list']['success'] );
+		$this->assertFalse( $steps['upload']['success'] );
+		$this->assertStringContainsString( 'checksums', $steps['upload']['hint'] );
+		$this->assertTrue( $steps['public']['skipped'] );
+		$this->assertTrue( $steps['delete']['skipped'] );
+	}
+
+	/**
+	 * Test the connection test, if only existing files could be read, and with an incomplete download.
+	 *
+	 * @return void
+	 */
+	public function test_run_connection_test_checks_download(): void {
+		$responses = array(
+			'ListObjectsV2' => array(
+				'Contents' => array(
+					array(
+						'Key'  => 'folder/',
+						'Size' => 0,
+					),
+					array(
+						'Key'  => 'large.jpg',
+						'Size' => 5000,
+					),
+					array(
+						'Key'  => 'small.jpg',
+						'Size' => 50,
+					),
+				),
+			),
+			'PutObject'     => $this->get_detailed_exception( 'PutObject', 403, 'AccessDenied' ),
+			'GetObject'     => array( 'Body' => 'content' ),
+			'DeleteObject'  => array(),
+		);
+		$s3        = $this->use_s3_mock( \ExternalFilesFromAwsS3\Platforms\S3Compatible::class, $responses );
+		$this->set_platform_fields( $s3, $this->field_values );
+		$steps = array_column( $s3->run_connection_test(), null, 'name' );
+		$this->assertFalse( $steps['upload']['success'] );
+		$this->assertTrue( $steps['download']['success'] );
+		$this->assertStringContainsString( 'small.jpg', $steps['download']['message'] );
+
+		// the downloaded content is not the uploaded one.
+		$responses['PutObject'] = array( 'ObjectURL' => 'https://s3.example.com/my-bucket/test.txt' );
+		$s3                     = $this->use_s3_mock( \ExternalFilesFromAwsS3\Platforms\S3Compatible::class, $responses );
+		$this->set_platform_fields( $s3, $this->field_values );
+		$callback = $this->add_http_response_for_prefix( 'https://s3.example.com/my-bucket/efml-connection-test-', 200 );
+		$steps    = array_column( $s3->run_connection_test(), null, 'name' );
+		remove_filter( 'pre_http_request', $callback, 5 );
+		$this->assertFalse( $steps['download']['success'] );
+		$this->assertStringContainsString( 'not complete', $steps['download']['message'] );
+		$this->assertTrue( $steps['delete']['success'] );
 	}
 
 	/**
@@ -718,10 +766,10 @@ class S3Compatible extends externalFilesFromAwsS3Tests {
 	 */
 	public function test_run_connection_test_without_endpoint(): void {
 		$this->set_platform_fields( $this->get_platform(), array_merge( $this->field_values, array( 'endpoint' => '' ) ) );
-		$steps = $this->get_platform()->run_connection_test();
-		$this->assertFalse( $steps[0]['success'] );
-		$this->assertFalse( $steps[0]['skipped'] );
-		$this->assertTrue( $steps[1]['skipped'] );
+		$steps = array_column( $this->get_platform()->run_connection_test(), null, 'name' );
+		$this->assertFalse( $steps['list']['success'] );
+		$this->assertFalse( $steps['list']['skipped'] );
+		$this->assertTrue( $steps['upload']['skipped'] );
 	}
 
 	/**

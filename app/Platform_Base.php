@@ -1075,29 +1075,45 @@ class Platform_Base extends Service_Base {
 	 * @return string
 	 */
 	public function get_error_text_for_exception( AwsException $e ): string {
-		// get the status and the error code.
-		$status     = absint( $e->getStatusCode() );
-		$error_code = (string) $e->getAwsErrorCode();
+		return $this->get_error_reason( $e ) . ' ' . $this->get_error_hint( $e ) . ' ' . __( 'Check the log for details.', 'external-files-from-aws-s3' );
+	}
 
-		// get the text with the error.
-		if ( 0 === $status ) {
-			$text = __( 'The storage could not be reached.', 'external-files-from-aws-s3' );
-		} else {
-			/* translators: %1$d will be replaced by an HTTP status like 403, %2$s by an error code like "AccessDenied". */
-			$text = sprintf( __( 'The storage returns with HTTP status %1$d and the error code %2$s.', 'external-files-from-aws-s3' ), $status, '' !== $error_code ? $error_code : '-' );
+	/**
+	 * Return the explanation of the given exception.
+	 *
+	 * @param AwsException $e The exception.
+	 *
+	 * @return string
+	 */
+	private function get_error_reason( AwsException $e ): string {
+		// bail if the storage has not answered.
+		if ( 0 === absint( $e->getStatusCode() ) ) {
+			return __( 'The storage could not be reached.', 'external-files-from-aws-s3' );
 		}
 
-		// get the hint, which names the missing permission, if the storage returns it.
+		// return the text with the error.
+		$error_code = (string) $e->getAwsErrorCode();
+		/* translators: %1$d will be replaced by an HTTP status like 403, %2$s by an error code like "AccessDenied". */
+		return sprintf( __( 'The storage returns with HTTP status %1$d and the error code %2$s.', 'external-files-from-aws-s3' ), absint( $e->getStatusCode() ), '' !== $error_code ? $error_code : '-' );
+	}
+
+	/**
+	 * Return a possible solution for the given exception.
+	 *
+	 * @param AwsException $e The exception.
+	 *
+	 * @return string
+	 */
+	private function get_error_hint( AwsException $e ): string {
+		// name the missing permission, if the storage returns it.
 		$permission = $this->get_missing_permission( (string) $e->getAwsErrorMessage() );
 		if ( '' !== $permission ) {
 			/* translators: %1$s will be replaced by the name of a permission, e.g. "s3:PutObject". */
-			$hint = sprintf( __( 'The access key is missing the permission %1$s. Add it to the permissions of the access key, see "Where do I find these details?" in the form of this platform.', 'external-files-from-aws-s3' ), $permission );
-		} else {
-			$hint = $this->get_hint_for_error( $status, $error_code );
+			return sprintf( __( 'The access key is missing the permission %1$s. Add it to the permissions of the access key, see "Where do I find these details?" in the form of this platform.', 'external-files-from-aws-s3' ), $permission );
 		}
 
-		// return the text with the hint.
-		return $text . ' ' . $hint . ' ' . __( 'Check the log for details.', 'external-files-from-aws-s3' );
+		// return the hint for the error.
+		return $this->get_hint_for_error( absint( $e->getStatusCode() ), (string) $e->getAwsErrorCode() );
 	}
 
 	/**
@@ -1171,12 +1187,12 @@ class Platform_Base extends Service_Base {
 	/**
 	 * Run a complete test of the connection with the actual fields.
 	 *
-	 * The test lists the bucket, uploads a small test file the same way an export does it,
+	 * The test lists the bucket, uploads a small test file the same way an export does it, downloads it,
 	 * checks if it is public available and deletes it. Each step is logged.
 	 *
 	 * @since 2.0.0 Available since 2.0.0 (before only for S3-compatible storages).
 	 *
-	 * @return array<int,array<string,mixed>> List of steps with "title", "success", "skipped" and "message".
+	 * @return array<int,array<string,mixed>> List of steps with "name", "title", "success", "skipped" and "message", for errors also "hint" and "details".
 	 */
 	public function run_connection_test(): array {
 		// get the fields.
@@ -1191,30 +1207,13 @@ class Platform_Base extends Service_Base {
 
 		// prepare the steps.
 		$steps = array(
-			'list'   => array(
-				'title'   => __( 'Connect and list the bucket', 'external-files-from-aws-s3' ),
-				'success' => false,
-				'skipped' => true,
-				'message' => '',
-			),
-			'upload' => array(
-				'title'   => __( 'Upload a test file', 'external-files-from-aws-s3' ),
-				'success' => false,
-				'skipped' => true,
-				'message' => '',
-			),
-			'public' => array(
-				'title'   => __( 'Check the public availability of the test file', 'external-files-from-aws-s3' ),
-				'success' => false,
-				'skipped' => true,
-				'message' => '',
-			),
-			'delete' => array(
-				'title'   => __( 'Delete the test file', 'external-files-from-aws-s3' ),
-				'success' => false,
-				'skipped' => true,
-				'message' => '',
-			),
+			'connect'  => $this->get_connection_test_step( 'connect', __( 'Reach the storage', 'external-files-from-aws-s3' ) ),
+			'login'    => $this->get_connection_test_step( 'login', __( 'Log in', 'external-files-from-aws-s3' ) ),
+			'list'     => $this->get_connection_test_step( 'list', __( 'List the bucket', 'external-files-from-aws-s3' ) ),
+			'upload'   => $this->get_connection_test_step( 'upload', __( 'Upload a test file', 'external-files-from-aws-s3' ) ),
+			'download' => $this->get_connection_test_step( 'download', __( 'Download a file', 'external-files-from-aws-s3' ) ),
+			'public'   => $this->get_connection_test_step( 'public', __( 'Check the public availability of the test file', 'external-files-from-aws-s3' ) ),
+			'delete'   => $this->get_connection_test_step( 'delete', __( 'Delete the test file', 'external-files-from-aws-s3' ) ),
 		);
 
 		// bail if endpoint or bucket are missing.
@@ -1227,30 +1226,48 @@ class Platform_Base extends Service_Base {
 		// get the client.
 		$s3_client = $this->get_s3_client();
 
-		// step 1: list the bucket.
-		$steps['list']['skipped'] = false;
+		// list the bucket. The result shows also, whether the storage is reachable and accepts the access key.
+		$files = array();
 		try {
-			$s3_client->listObjectsV2(
+			$result = $s3_client->listObjectsV2(
 				array(
 					'Bucket'  => $this->get_bucket_name(),
-					'MaxKeys' => 1,
+					'MaxKeys' => 100,
 				)
 			);
-			$steps['list']['success'] = true;
-			$steps['list']['message'] = __( 'The bucket could be listed.', 'external-files-from-aws-s3' );
+			foreach ( (array) $result['Contents'] as $file ) {
+				$files[ (string) $file['Key'] ] = absint( $file['Size'] ?? 0 );
+			}
+			$steps['connect'] = $this->get_successful_step( $steps['connect'], __( 'The storage is reachable.', 'external-files-from-aws-s3' ) );
+			$steps['login']   = $this->get_successful_step( $steps['login'], __( 'The access data are valid.', 'external-files-from-aws-s3' ) );
+			$steps['list']    = $this->get_successful_step( $steps['list'], __( 'The bucket could be listed.', 'external-files-from-aws-s3' ) );
 		} catch ( AwsException $e ) {
-			$steps['list']['message'] = $this->get_error_text_for_exception( $e );
+			// bail if the storage has not answered.
+			if ( 0 === absint( $e->getStatusCode() ) ) {
+				$steps['connect'] = $this->get_failed_step( $steps['connect'], $e );
+				return $this->log_connection_test( $steps, $log_url );
+			}
+			$steps['connect'] = $this->get_successful_step( $steps['connect'], __( 'The storage is reachable.', 'external-files-from-aws-s3' ) );
+
+			// bail if the storage declined the access key.
+			if ( in_array( $e->getAwsErrorCode(), array( 'InvalidAccessKeyId', 'SignatureDoesNotMatch', 'InvalidToken', 'ExpiredToken' ), true ) ) {
+				$steps['login'] = $this->get_failed_step( $steps['login'], $e );
+				return $this->log_connection_test( $steps, $log_url );
+			}
+
+			// other errors do not tell whether the access key is valid.
+			$steps['list'] = $this->get_failed_step( $steps['list'], $e );
 			return $this->log_connection_test( $steps, $log_url );
 		}
 
-		// step 2: upload a test file the same way as an export.
-		$key                        = $this->get_connection_test_file_name();
-		$steps['upload']['skipped'] = false;
+		// upload a test file the same way as an export.
+		$key     = $this->get_connection_test_file_name();
+		$content = __( 'This is a test file of the plugin "External files from AWS S3". It could be deleted.', 'external-files-from-aws-s3' );
 		try {
 			$s3_client->upload(
 				$this->get_bucket_name(),
 				$key,
-				__( 'This is a test file of the plugin "External files from AWS S3". It could be deleted.', 'external-files-from-aws-s3' ),
+				$content,
 				'private',
 				array(
 					'params' => array(
@@ -1258,18 +1275,24 @@ class Platform_Base extends Service_Base {
 					),
 				)
 			);
-			$steps['upload']['success'] = true;
 			/* translators: %1$s will be replaced by a file name. */
-			$steps['upload']['message'] = sprintf( __( 'The test file %1$s has been uploaded.', 'external-files-from-aws-s3' ), $key );
-		} catch ( AwsException $e ) {
-			$steps['upload']['message'] = $this->get_error_text_for_exception( $e );
-			return $this->log_connection_test( $steps, $log_url );
+			$steps['upload'] = $this->get_successful_step( $steps['upload'], sprintf( __( 'The test file %1$s has been uploaded.', 'external-files-from-aws-s3' ), $key ) );
 		} catch ( Exception $e ) {
-			$steps['upload']['message'] = $e->getMessage();
+			$steps['upload'] = $this->get_failed_step( $steps['upload'], $e );
+
+			// the import could work nevertheless: check it with a small existing file.
+			$files = array_filter( $files, static fn( int $size ): bool => $size > 0 && $size <= 5 * MB_IN_BYTES );
+			if ( ! empty( $files ) ) {
+				asort( $files );
+				$steps['download'] = $this->run_download_step( $steps['download'], $s3_client, (string) array_key_first( $files ) );
+			}
 			return $this->log_connection_test( $steps, $log_url );
 		}
 
-		// step 3: check the public availability.
+		// download it again.
+		$steps['download'] = $this->run_download_step( $steps['download'], $s3_client, $key, $content );
+
+		// check the public availability.
 		$steps['public']['skipped'] = false;
 		$public_url                 = $this->get_public_url_of_file( $key, $fields );
 		$this->set_public_check_logging( true );
@@ -1283,8 +1306,7 @@ class Platform_Base extends Service_Base {
 			$steps['public']['message'] = sprintf( __( 'The test file is not public available under %1$s. Files could be imported and exported with the option "Prevent direct access at the source", but not exported as public files. Check the permissions of the bucket or the public URL.', 'external-files-from-aws-s3' ), $public_url );
 		}
 
-		// step 4: delete the test file.
-		$steps['delete']['skipped'] = false;
+		// delete the test file.
 		try {
 			$s3_client->deleteObject(
 				array(
@@ -1292,15 +1314,112 @@ class Platform_Base extends Service_Base {
 					'Key'    => $key,
 				)
 			);
-			$steps['delete']['success'] = true;
-			$steps['delete']['message'] = __( 'The test file has been deleted.', 'external-files-from-aws-s3' );
+			$steps['delete'] = $this->get_successful_step( $steps['delete'], __( 'The test file has been deleted.', 'external-files-from-aws-s3' ) );
 		} catch ( AwsException $e ) {
+			$steps['delete'] = $this->get_failed_step( $steps['delete'], $e );
 			/* translators: %1$s will be replaced by a file name. */
-			$steps['delete']['message'] = $this->get_error_text_for_exception( $e ) . ' ' . sprintf( __( 'Please delete the test file %1$s manually.', 'external-files-from-aws-s3' ), $key );
+			$steps['delete']['message'] .= ' ' . sprintf( __( 'Please delete the test file %1$s manually.', 'external-files-from-aws-s3' ), $key );
 		}
 
 		// return the result.
 		return $this->log_connection_test( $steps, $log_url );
+	}
+
+	/**
+	 * Return a step of the connection test, which has not been run yet.
+	 *
+	 * @param string $name  The name, which "External Files in Media Library" 6.3.0 or newer uses for its report.
+	 * @param string $title The title.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private function get_connection_test_step( string $name, string $title ): array {
+		return array(
+			'name'    => $name,
+			'title'   => $title,
+			'success' => false,
+			'skipped' => true,
+			'message' => '',
+		);
+	}
+
+	/**
+	 * Return the given step of the connection test as successful.
+	 *
+	 * @param array<string,mixed> $step    The step.
+	 * @param string              $message The message.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private function get_successful_step( array $step, string $message ): array {
+		$step['skipped'] = false;
+		$step['success'] = true;
+		$step['message'] = $message;
+		return $step;
+	}
+
+	/**
+	 * Return the given step of the connection test as failed, with the reason, the solution and the technical details.
+	 *
+	 * @param array<string,mixed> $step The step.
+	 * @param Exception           $e    The exception.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private function get_failed_step( array $step, Exception $e ): array {
+		$step['skipped'] = false;
+		$step['success'] = false;
+		$step['message'] = $e->getMessage();
+
+		// bail if this is no error of the storage.
+		if ( ! $e instanceof AwsException ) {
+			return $step;
+		}
+
+		// add the explanation.
+		$step['message'] = $this->get_error_reason( $e );
+		$step['hint']    = $this->get_error_hint( $e );
+		$step['details'] = trim( $e->getAwsErrorMessage() . ' ' . ( '' !== (string) $e->getAwsRequestId() ? 'Request ID: ' . $e->getAwsRequestId() : '' ) );
+
+		// "External Files in Media Library" before 6.3.0 shows only the message.
+		if ( ! method_exists( \ExternalFilesInMediaLibrary\Plugin\Connection_Test::class, 'get_report' ) ) {
+			$step['message'] .= ' ' . $step['hint'];
+		}
+		return $step;
+	}
+
+	/**
+	 * Download a file for the connection test.
+	 *
+	 * @param array<string,mixed> $step      The step.
+	 * @param S3Client            $s3_client The client.
+	 * @param string              $key       The key of the file.
+	 * @param string              $content   The expected content, empty if it is not known.
+	 *
+	 * @return array<string,mixed>
+	 */
+	private function run_download_step( array $step, S3Client $s3_client, string $key, string $content = '' ): array {
+		try {
+			$result = $s3_client->getObject(
+				array(
+					'Bucket' => $this->get_bucket_name(),
+					'Key'    => $key,
+				)
+			);
+		} catch ( AwsException $e ) {
+			return $this->get_failed_step( $step, $e );
+		}
+
+		// bail if the content is not the uploaded one.
+		if ( '' !== $content && (string) $result['Body'] !== $content ) {
+			$step['skipped'] = false;
+			$step['message'] = __( 'The test file has been downloaded, but its content is not complete.', 'external-files-from-aws-s3' );
+			return $step;
+		}
+
+		// return the result.
+		/* translators: %1$s will be replaced by a file name. */
+		return $this->get_successful_step( $step, sprintf( __( 'The file %1$s has been downloaded.', 'external-files-from-aws-s3' ), $key ) );
 	}
 
 	/**
@@ -1312,6 +1431,13 @@ class Platform_Base extends Service_Base {
 	 * @return array<int,array<string,mixed>>
 	 */
 	private function log_connection_test( array $steps, string $log_url ): array {
+		// remove the steps, which could not be checked.
+		foreach ( array( 'connect', 'login', 'download' ) as $name ) {
+			if ( $steps[ $name ]['skipped'] ) {
+				unset( $steps[ $name ] );
+			}
+		}
+
 		foreach ( $steps as $step ) {
 			// bail if step has been skipped.
 			if ( $step['skipped'] ) {
