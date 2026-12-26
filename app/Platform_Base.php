@@ -1328,7 +1328,7 @@ class Platform_Base extends Service_Base {
 	/**
 	 * Return a step of the connection test, which has not been run yet.
 	 *
-	 * @param string $name  The name, which "External Files in Media Library" 6.3.0 or newer uses for its report.
+	 * @param string $name  The name, which "External Files in Media Library" 7.0.0 or newer uses for its report.
 	 * @param string $title The title.
 	 *
 	 * @return array<string,mixed>
@@ -1381,7 +1381,7 @@ class Platform_Base extends Service_Base {
 		$step['hint']    = $this->get_error_hint( $e );
 		$step['details'] = trim( $e->getAwsErrorMessage() . ' ' . ( '' !== (string) $e->getAwsRequestId() ? 'Request ID: ' . $e->getAwsRequestId() : '' ) );
 
-		// "External Files in Media Library" before 6.3.0 shows only the message.
+		// "External Files in Media Library" before 7.0.0 shows only the message.
 		if ( ! method_exists( \ExternalFilesInMediaLibrary\Plugin\Connection_Test::class, 'get_report' ) ) {
 			$step['message'] .= ' ' . $step['hint'];
 		}
